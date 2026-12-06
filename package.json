@@ -1,0 +1,50 @@
+{
+  "name": "@farryq/migdiff",
+  "version": "0.1.0",
+  "description": "Zero-dependency local SQL migration zero-downtime and breaking-change linter for Postgres, MySQL, and SQLite.",
+  "type": "module",
+  "license": "MIT",
+  "author": "farryq",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/farryq/migdiff.git"
+  },
+  "homepage": "https://github.com/farryq/migdiff#readme",
+  "bugs": {
+    "url": "https://github.com/farryq/migdiff/issues"
+  },
+  "keywords": [
+    "sql",
+    "migrations",
+    "postgres",
+    "mysql",
+    "zero-downtime",
+    "database",
+    "linter",
+    "cli"
+  ],
+  "bin": {
+    "migdiff": "./dist/cli.js"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsup": "^8.3.5",
+    "typescript": "^5.7.2",
+    "vitest": "^3.0.4"
+  }
+}

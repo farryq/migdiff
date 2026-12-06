@@ -1,0 +1,31 @@
+name: "migdiff — SQL Migration Safety Gate"
+description: "Catch destructive and table-locking SQL migrations before deploying to production."
+branding:
+  icon: "database"
+  color: "orange"
+
+inputs:
+  path:
+    description: "SQL file or migrations directory to audit"
+    required: false
+    default: "./migrations"
+  fail-on-high:
+    description: "Fail the workflow if any critical or high migration hazard is detected"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (table, markdown, json)"
+    required: false
+    default: "markdown"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Run migdiff
+      shell: bash
+      run: |
+        FLAGS="--format ${{ inputs.format }}"
+        if [ "${{ inputs.fail-on-high }}" = "true" ]; then
+          FLAGS="$FLAGS --fail-on-high"
+        fi
+        npx --yes @farryq/migdiff@0.1.0 "${{ inputs.path }}" $FLAGS
