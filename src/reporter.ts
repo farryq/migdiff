@@ -7,7 +7,7 @@ function pad(str: string, width: number): string {
 export function formatTable(report: MigrationReport): string {
   const lines: string[] = [];
   lines.push("");
-  lines.push("  migdiff — SQL Migration Zero-Downtime & Safety Linter");
+  lines.push(`  migdiff v0.2.0 (${report.dialect}) — SQL Migration Zero-Downtime Linter`);
   lines.push("");
   lines.push(
     `  SQL files: ${report.scannedFiles} · Statements: ${report.totalStatements} · Findings: ${report.totalFindings} (Critical: ${report.bySeverity.critical}, High: ${report.bySeverity.high}, Medium: ${report.bySeverity.medium})`
@@ -42,7 +42,7 @@ export function formatTable(report: MigrationReport): string {
 
 export function formatMarkdown(report: MigrationReport): string {
   const lines: string[] = [
-    "## migdiff — SQL Migration Safety Audit",
+    `## migdiff (${report.dialect}) — SQL Migration Safety Audit`,
     "",
     `- **SQL files**: ${report.scannedFiles} | **Statements**: ${report.totalStatements} | **Findings**: ${report.totalFindings}`,
     `- **Critical**: ${report.bySeverity.critical} | **High**: ${report.bySeverity.high} | **Medium**: ${report.bySeverity.medium}`,
@@ -60,6 +60,38 @@ export function formatMarkdown(report: MigrationReport): string {
     );
   }
   return lines.join("\n");
+}
+
+export function formatSarif(report: MigrationReport): string {
+  const sarif = {
+    $schema: "https://json.schemastore.org/sarif-2.1.0.json",
+    version: "2.1.0",
+    runs: [
+      {
+        tool: {
+          driver: {
+            name: "migdiff",
+            version: "0.2.0",
+            informationUri: "https://github.com/farryq/migdiff",
+          },
+        },
+        results: report.findings.map((f) => ({
+          ruleId: f.rule,
+          level: f.severity === "critical" ? "error" : f.severity === "high" ? "warning" : "note",
+          message: { text: `${f.message} Safe pattern: ${f.fix}` },
+          locations: [
+            {
+              physicalLocation: {
+                artifactLocation: { uri: f.file },
+                region: { startLine: f.line },
+              },
+            },
+          ],
+        })),
+      },
+    ],
+  };
+  return JSON.stringify(sarif, null, 2);
 }
 
 function esc(s: string): string {
@@ -84,7 +116,7 @@ export function formatHtml(report: MigrationReport): string {
   .critical{background:#dc2626;color:#fff}.high{background:#ea580c;color:#fff}.medium{background:#ca8a04;color:#fff}
   code{background:#0f172a;padding:2px 5px;border-radius:4px}
 </style></head><body><div class="card">
-<h1>migdiff — SQL Migration Safety Report</h1>
+<h1>migdiff — SQL Migration Safety Report (${esc(report.dialect)})</h1>
 <p>Files: <strong>${report.scannedFiles}</strong> · Statements: <strong>${report.totalStatements}</strong> · Critical: <strong>${report.bySeverity.critical}</strong> · High: <strong>${report.bySeverity.high}</strong></p>
 <table><thead><tr><th>Severity</th><th>Rule</th><th>Location</th><th>Statement</th><th>Safe Pattern</th></tr></thead>
 <tbody>${rows || '<tr><td colspan="5">No hazards detected.</td></tr>'}</tbody></table>

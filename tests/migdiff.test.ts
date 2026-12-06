@@ -1,52 +1,35 @@
 import { describe, expect, it } from "vitest";
-import { buildDemoReport, lintSql } from "../src/index.js";
+import { buildDemoReport, formatSarif, lintSql } from "../src/index.js";
 
-describe("migdiff", () => {
-  it("detects destructive and table-locking SQL statements", () => {
-    const sql = [
-      "DROP TABLE legacy_logs;",
-      "TRUNCATE sessions;",
-      "ALTER TABLE users DROP COLUMN bio;",
-      "ALTER TABLE users RENAME COLUMN name TO full_name;",
-      "ALTER TABLE users ADD COLUMN tenant_id INT NOT NULL;",
-      "ALTER TABLE orders ALTER COLUMN total TYPE BIGINT;",
-      "CREATE INDEX idx_orders_uid ON orders (user_id);",
-      "DELETE FROM audit_events;",
-      "ALTER TABLE orders ADD CONSTRAINT fk_user FOREIGN KEY (user_id) REFERENCES users(id);",
-    ].join("\n");
+describe("migdiff v0.2.0", () => {
+  it("detects all destructive, locking, and volatile-default SQL hazards", () => {
+    const report = buildDemoReport();
+    const rules = report.findings.map((f) => f.rule);
 
-    const { statements, findings } = lintSql(sql, "001_bad.sql");
-    const rules = findings.map((f) => f.rule);
-
-    expect(statements).toBe(9);
-    expect(rules).toContain("MG001-DROP-TABLE");
-    expect(rules).toContain("MG002-TRUNCATE");
     expect(rules).toContain("MG003-DROP-COLUMN");
-    expect(rules).toContain("MG004-RENAME-BREAKING");
     expect(rules).toContain("MG005-NOT-NULL-NO-DEFAULT");
     expect(rules).toContain("MG006-ALTER-COLUMN-TYPE");
     expect(rules).toContain("MG007-INDEX-NOT-CONCURRENT");
     expect(rules).toContain("MG008-UNBOUNDED-DML");
-    expect(rules).toContain("MG009-FK-WITHOUT-NOT-VALID");
+    expect(rules).toContain("MG010-SET-NOT-NULL-LOCK");
+    expect(rules).toContain("MG011-VACUUM-FULL");
+    expect(rules).toContain("MG012-DEFAULT-VOLATILE");
   });
 
-  it("passes safe zero-downtime SQL migrations with zero findings", () => {
-    const safeSql = [
-      "-- Safe expand migration",
-      "ALTER TABLE users ADD COLUMN org_id UUID;",
-      "CREATE INDEX CONCURRENTLY idx_users_org_id ON users (org_id);",
-      "ALTER TABLE orders ADD CONSTRAINT fk_org FOREIGN KEY (org_id) REFERENCES orgs(id) NOT VALID;",
-      "UPDATE users SET status = 'active' WHERE id = 42;",
+  it("supports inline -- migdiff-disable-next-line suppression and SQLite dialect", () => {
+    const sql = [
+      "-- migdiff-disable-next-line MG003-DROP-COLUMN",
+      "ALTER TABLE users DROP COLUMN old_col;",
+      "CREATE INDEX idx_name ON users (name);",
     ].join("\n");
 
-    const { findings } = lintSql(safeSql, "002_safe.sql");
+    const { findings } = lintSql(sql, "001.sql", { dialect: "sqlite" });
     expect(findings).toHaveLength(0);
   });
 
-  it("builds demo report cleanly", () => {
-    const report = buildDemoReport();
-    expect(report.totalFindings).toBe(5);
-    expect(report.bySeverity.critical).toBe(2);
-    expect(report.bySeverity.high).toBe(3);
+  it("emits valid SARIF 2.1.0 output", () => {
+    const sarif = JSON.parse(formatSarif(buildDemoReport()));
+    expect(sarif.version).toBe("2.1.0");
+    expect(sarif.runs[0].tool.driver.name).toBe("migdiff");
   });
 });

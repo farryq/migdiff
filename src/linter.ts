@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export type Severity = "critical" | "high" | "medium";
+export type SqlDialect = "postgres" | "mysql" | "sqlite";
 
 export interface MigrationFinding {
   file: string;
@@ -14,6 +15,7 @@ export interface MigrationFinding {
 }
 
 export interface MigrationReport {
+  dialect: SqlDialect;
   scannedFiles: number;
   totalStatements: number;
   totalFindings: number;
@@ -21,12 +23,27 @@ export interface MigrationReport {
   findings: MigrationFinding[];
 }
 
+export interface MigLintOptions {
+  dialect?: SqlDialect;
+  ignoreRules?: string[];
+}
+
 const SKIP_DIRS = new Set([".git", "node_modules", "dist", "build", ".venv", "__pycache__"]);
 
+function parseDisabledRules(commentLine: string): Set<string> | null {
+  const m = commentLine.match(/migdiff-disable(?:-next-line|-line)?(?:\s+([A-Z0-9,\s_-]+))?/i);
+  if (!m) return null;
+  if (!m[1] || !m[1].trim()) return new Set(["*"]);
+  return new Set(
+    m[1]
+      .split(/[,\s]+/)
+      .map((r) => r.trim().toUpperCase())
+      .filter(Boolean)
+  );
+}
+
 function stripCommentsKeepLines(sql: string): string {
-  // Replace block comments with same number of newlines to preserve line numbers
   let out = sql.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, " "));
-  // Replace -- line comments with spaces
   out = out.replace(/--[^\n]*/g, (m) => " ".repeat(m.length));
   return out;
 }
@@ -69,17 +86,42 @@ function summarizeSql(stmt: string): string {
 
 export function lintSql(
   sql: string,
-  fileLabel = "migration.sql"
+  fileLabel = "migration.sql",
+  options: MigLintOptions = {}
 ): { statements: number; findings: MigrationFinding[] } {
+  const dialect: SqlDialect = options.dialect ?? "postgres";
+  const ignoredSet = new Set((options.ignoreRules ?? []).map((r) => r.toUpperCase()));
+  const rawLines = sql.split(/\r?\n/);
+
+  const suppressedAtLine = new Map<number, Set<string>>();
+  rawLines.forEach((raw, idx) => {
+    const lineNo = idx + 1;
+    if (/migdiff-disable-next-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo + 1, rules);
+    } else if (/migdiff-disable-line/i.test(raw)) {
+      const rules = parseDisabledRules(raw);
+      if (rules) suppressedAtLine.set(lineNo, rules);
+    }
+  });
+
   const stmts = splitStatements(sql);
   const findings: MigrationFinding[] = [];
+
+  const push = (f: MigrationFinding) => {
+    const ruleUpper = f.rule.toUpperCase();
+    if (ignoredSet.has(ruleUpper)) return;
+    const lineSup = suppressedAtLine.get(f.line);
+    if (lineSup && (lineSup.has("*") || lineSup.has(ruleUpper))) return;
+    findings.push(f);
+  };
 
   for (const { line, text } of stmts) {
     const flat = text.replace(/\s+/g, " ").trim();
     const summary = summarizeSql(flat);
 
     if (/^DROP\s+TABLE\b/i.test(flat)) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG001-DROP-TABLE",
@@ -91,7 +133,7 @@ export function lintSql(
     }
 
     if (/^TRUNCATE\s+/i.test(flat)) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG002-TRUNCATE",
@@ -103,7 +145,7 @@ export function lintSql(
     }
 
     if (/^ALTER\s+TABLE\b[\s\S]*\bDROP\s+COLUMN\b/i.test(flat)) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG003-DROP-COLUMN",
@@ -115,7 +157,7 @@ export function lintSql(
     }
 
     if (/^ALTER\s+TABLE\b[\s\S]*\bRENAME\s+(?:COLUMN|TO)\b/i.test(flat)) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG004-RENAME-BREAKING",
@@ -130,7 +172,7 @@ export function lintSql(
       /^ALTER\s+TABLE\b[\s\S]*\bADD\s+(?:COLUMN\s+)?\S+[\s\S]*\bNOT\s+NULL\b/i.test(flat) &&
       !/\bDEFAULT\b/i.test(flat)
     ) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG005-NOT-NULL-NO-DEFAULT",
@@ -141,8 +183,24 @@ export function lintSql(
       });
     }
 
+    if (
+      /^ALTER\s+TABLE\b[\s\S]*\bADD\s+(?:COLUMN\s+)?\S+[\s\S]*\bDEFAULT\s+(?:random|now|gen_random_uuid|uuid_generate_v4|clock_timestamp)\s*\(/i.test(
+        flat
+      )
+    ) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG012-DEFAULT-VOLATILE",
+        severity: "high",
+        statement: summary,
+        message: "Volatile DEFAULT function on ADD COLUMN forces a full table rewrite under ACCESS EXCLUSIVE lock.",
+        fix: "Add the column nullable, backfill in batches, then attach the volatile default for new rows only.",
+      });
+    }
+
     if (/^ALTER\s+TABLE\b[\s\S]*\bALTER\s+(?:COLUMN\s+)?\S+\s+(?:SET\s+DATA\s+)?TYPE\b/i.test(flat)) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG006-ALTER-COLUMN-TYPE",
@@ -154,10 +212,26 @@ export function lintSql(
     }
 
     if (
+      dialect === "postgres" &&
+      /^ALTER\s+TABLE\b[\s\S]*\bALTER\s+(?:COLUMN\s+)?\S+\s+SET\s+NOT\s+NULL\b/i.test(flat)
+    ) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG010-SET-NOT-NULL-LOCK",
+        severity: "high",
+        statement: summary,
+        message: "SET NOT NULL scans the entire table under ACCESS EXCLUSIVE lock unless backed by a validated CHECK constraint.",
+        fix: "Add CHECK (col IS NOT NULL) NOT VALID, VALIDATE CONSTRAINT, then SET NOT NULL.",
+      });
+    }
+
+    if (
+      dialect === "postgres" &&
       /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(flat) &&
       !/\bCONCURRENTLY\b/i.test(flat)
     ) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG007-INDEX-NOT-CONCURRENT",
@@ -168,11 +242,20 @@ export function lintSql(
       });
     }
 
-    if (
-      /^(?:DELETE\s+FROM|UPDATE)\b/i.test(flat) &&
-      !/\bWHERE\b/i.test(flat)
-    ) {
-      findings.push({
+    if (/^VACUUM\s+FULL\b/i.test(flat)) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG011-VACUUM-FULL",
+        severity: "critical",
+        statement: summary,
+        message: "VACUUM FULL rewrites the entire table under an ACCESS EXCLUSIVE lock.",
+        fix: "Use standard VACUUM or pg_repack for online table compaction.",
+      });
+    }
+
+    if (/^(?:DELETE\s+FROM|UPDATE)\b/i.test(flat) && !/\bWHERE\b/i.test(flat)) {
+      push({
         file: fileLabel,
         line,
         rule: "MG008-UNBOUNDED-DML",
@@ -184,10 +267,11 @@ export function lintSql(
     }
 
     if (
+      dialect === "postgres" &&
       /^ALTER\s+TABLE\b[\s\S]*\bADD\s+CONSTRAINT\b[\s\S]*\bFOREIGN\s+KEY\b/i.test(flat) &&
       !/\bNOT\s+VALID\b/i.test(flat)
     ) {
-      findings.push({
+      push({
         file: fileLabel,
         line,
         rule: "MG009-FK-WITHOUT-NOT-VALID",
@@ -205,7 +289,8 @@ export function lintSql(
 export function buildReport(
   findings: MigrationFinding[],
   scannedFiles: number,
-  totalStatements: number
+  totalStatements: number,
+  dialect: SqlDialect = "postgres"
 ): MigrationReport {
   const bySeverity: Record<Severity, number> = {
     critical: 0,
@@ -214,6 +299,7 @@ export function buildReport(
   };
   for (const f of findings) bySeverity[f.severity]++;
   return {
+    dialect,
     scannedFiles,
     totalStatements,
     totalFindings: findings.length,
@@ -222,7 +308,8 @@ export function buildReport(
   };
 }
 
-export function auditPath(targetPath: string): MigrationReport {
+export function auditPath(targetPath: string, options: MigLintOptions = {}): MigrationReport {
+  const dialect: SqlDialect = options.dialect ?? "postgres";
   const abs = path.resolve(targetPath);
   const stat = fs.statSync(abs);
   const files: string[] = [];
@@ -250,24 +337,27 @@ export function auditPath(targetPath: string): MigrationReport {
   for (const fp of files.sort()) {
     const rel = path.relative(baseDir, fp) || path.basename(fp);
     const sql = fs.readFileSync(fp, "utf8");
-    const res = lintSql(sql, rel);
+    const res = lintSql(sql, rel, options);
     totalStatements += res.statements;
     findings.push(...res.findings);
   }
 
-  return buildReport(findings, files.length, totalStatements);
+  return buildReport(findings, files.length, totalStatements, dialect);
 }
 
 export function buildDemoReport(): MigrationReport {
   const demoSql = [
     "-- 2026_12_07_refactor_users.sql",
     "ALTER TABLE users ADD COLUMN org_id UUID NOT NULL;",
+    "ALTER TABLE users ADD COLUMN trace_id UUID DEFAULT gen_random_uuid();",
+    "ALTER TABLE users ALTER COLUMN email SET NOT NULL;",
     "CREATE INDEX idx_users_email ON users (email);",
     "ALTER TABLE orders ALTER COLUMN amount TYPE NUMERIC(12,2);",
     "ALTER TABLE users DROP COLUMN legacy_token;",
+    "VACUUM FULL users;",
     "UPDATE users SET status = 'active';",
   ].join("\n");
 
   const res = lintSql(demoSql, "migrations/2026_12_07_refactor_users.sql");
-  return buildReport(res.findings, 1, res.statements);
+  return buildReport(res.findings, 1, res.statements, "postgres");
 }
