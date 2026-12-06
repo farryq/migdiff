@@ -11,3 +11,12 @@ export {
 } from "./linter.js";
 
 export { formatTable, formatMarkdown, formatHtml, formatSarif } from "./reporter.js";
+export {
+  findingFingerprint,
+  saveBaseline,
+  loadBaseline,
+  filterReportWithBaseline,
+  loadConfig,
+  type MigdiffConfig,
+  type BaselineFile,
+} from "./baseline.js";
