@@ -116,9 +116,42 @@ export function lintSql(
     findings.push(f);
   };
 
+  if (
+    dialect === "postgres" &&
+    /\bALTER\s+TABLE\b/i.test(sql) &&
+    !/\bSET\s+(?:LOCAL\s+)?lock_timeout\b/i.test(sql)
+  ) {
+    push({
+      file: fileLabel,
+      line: 1,
+      rule: "MG013-MISSING-LOCK-TIMEOUT",
+      severity: "medium",
+      statement: "ALTER TABLE ... (no lock_timeout)",
+      message: "PostgreSQL DDL migration has no SET lock_timeout, risking lock-queue cascades.",
+      fix: "Add `SET lock_timeout = '3s';` at the top of the migration.",
+    });
+  }
+
+  let inExplicitTx = false;
+
   for (const { line, text } of stmts) {
     const flat = text.replace(/\s+/g, " ").trim();
     const summary = summarizeSql(flat);
+
+    if (/^BEGIN\b/i.test(flat)) inExplicitTx = true;
+    if (/^(?:COMMIT|ROLLBACK)\b/i.test(flat)) inExplicitTx = false;
+
+    if (inExplicitTx && /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+CONCURRENTLY\b/i.test(flat)) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG014-CONCURRENT-IN-TX",
+        severity: "critical",
+        statement: summary,
+        message: "CREATE INDEX CONCURRENTLY cannot run inside a BEGIN/COMMIT transaction block in PostgreSQL.",
+        fix: "Move CREATE INDEX CONCURRENTLY into a standalone non-transactional migration.",
+      });
+    }
 
     if (/^DROP\s+TABLE\b/i.test(flat)) {
       push({
