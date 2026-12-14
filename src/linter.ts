@@ -261,6 +261,34 @@ export function lintSql(
 
     if (
       dialect === "postgres" &&
+      /^ALTER\s+TABLE\b[\s\S]*\bFOREIGN\s+KEY\b/i.test(flat) &&
+      !/\bNOT\s+VALID\b/i.test(flat)
+    ) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG015-FOREIGN-KEY-NOT-VALID",
+        severity: "high",
+        statement: summary,
+        message: "Adding a FOREIGN KEY without NOT VALID validates all existing rows while holding SHARE ROW EXCLUSIVE locks on both tables.",
+        fix: "Add the foreign key with NOT VALID first, then run ALTER TABLE ... VALIDATE CONSTRAINT in a separate statement.",
+      });
+    }
+
+    if (/^VACUUM\s+FULL\b/i.test(flat)) {
+      push({
+        file: fileLabel,
+        line,
+        rule: "MG016-VACUUM-FULL-LOCK",
+        severity: "critical",
+        statement: summary,
+        message: "VACUUM FULL rewrites the entire table under an ACCESS EXCLUSIVE lock, causing production downtime.",
+        fix: "Use standard VACUUM or pg_repack outside of deployment migrations.",
+      });
+    }
+
+    if (
+      dialect === "postgres" &&
       /^CREATE\s+(?:UNIQUE\s+)?INDEX\b/i.test(flat) &&
       !/\bCONCURRENTLY\b/i.test(flat)
     ) {
