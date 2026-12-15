@@ -1,6 +1,6 @@
 {
   "name": "@farryq/migdiff",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "Zero-dependency local SQL migration zero-downtime and breaking-change linter for Postgres, MySQL, and SQLite.",
   "type": "module",
   "license": "MIT",

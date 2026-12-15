@@ -406,6 +406,41 @@ export function auditPath(targetPath: string, options: MigLintOptions = {}): Mig
   return buildReport(findings, files.length, totalStatements, dialect);
 }
 
+export interface SqlRewriteResult {
+  rewrittenSql: string;
+  changes: string[];
+}
+
+export function suggestLockSafeRewrite(sql: string): SqlRewriteResult {
+  const changes: string[] = [];
+  let out = sql;
+
+  if (!/SET\s+lock_timeout/i.test(out)) {
+    out = `SET lock_timeout = '2s';\n\n${out}`;
+    changes.push("Prepended SET lock_timeout = '2s' to prevent blocking production queries.");
+  }
+
+  out = out.replace(
+    /\bCREATE\s+(UNIQUE\s+)?INDEX\s+(?!CONCURRENTLY\b)/gi,
+    (_m, uniq) => {
+      changes.push("Converted CREATE INDEX to CREATE INDEX CONCURRENTLY (non-blocking).");
+      return `CREATE ${uniq ?? ""}INDEX CONCURRENTLY `;
+    }
+  );
+
+  out = out.replace(
+    /(ALTER\s+TABLE\s+[A-Za-z0-9_."]+\s+ADD\s+CONSTRAINT\s+([A-Za-z0-9_"]+)\s+FOREIGN\s+KEY[^;]+?)(?<!NOT\s+VALID)\s*;/gi,
+    (_m, stmt, name) => {
+      changes.push(`Converted ADD CONSTRAINT ${name} to NOT VALID + separate VALIDATE CONSTRAINT.`);
+      const tableMatch = stmt.match(/ALTER\s+TABLE\s+([A-Za-z0-9_."]+)/i);
+      const tbl = tableMatch ? tableMatch[1] : "table_name";
+      return `${stmt} NOT VALID;\nALTER TABLE ${tbl} VALIDATE CONSTRAINT ${name};`;
+    }
+  );
+
+  return { rewrittenSql: out, changes };
+}
+
 export function buildDemoReport(): MigrationReport {
   const demoSql = [
     "-- 2026_12_07_refactor_users.sql",

@@ -3,6 +3,8 @@ export {
   auditPath,
   buildReport,
   buildDemoReport,
+  suggestLockSafeRewrite,
+  type SqlRewriteResult,
   type Severity,
   type SqlDialect,
   type MigrationFinding,

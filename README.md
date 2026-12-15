@@ -22,3 +22,12 @@ npx @farryq/migdiff ./migrations --dialect postgres --format sarif --out migdiff
 ## License
 
 MIT © [farryq](https://github.com/farryq)
+
+
+## v0.6.0 Lock-Safe Postgres Rewrite (`--rewrite`)
+
+Automatically convert blocking `CREATE INDEX` and `ADD CONSTRAINT ... FOREIGN KEY` migrations into zero-downtime Postgres SQL (`SET lock_timeout = '2s'`, `CONCURRENTLY`, `NOT VALID` + `VALIDATE CONSTRAINT`):
+
+```bash
+npx @farryq/migdiff --rewrite migrations/0042_add_fk.sql --out migrations/0042_add_fk.safe.sql
+```
