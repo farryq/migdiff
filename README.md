@@ -1,5 +1,9 @@
 # migdiff
 
+[![npm version](https://img.shields.io/npm/v/@farryq/migdiff.svg)](https://www.npmjs.com/package/@farryq/migdiff)
+[![CI](https://github.com/farryq/migdiff/actions/workflows/ci.yml/badge.svg)](https://github.com/farryq/migdiff/actions)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 **Zero-dependency local SQL migration zero-downtime & breaking-change linter.**
 
 ## What's New in v0.2.0
